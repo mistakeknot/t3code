@@ -113,3 +113,35 @@ Traps that have broken multiple adapters:
   available) rather than generic failures.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
+
+## Optional local role routing
+
+A server without `routingLayer` advertises no routing capability. Existing threads start with
+automatic switching off. A local delegate may request one role after checking the capability.
+Supplying a target as well rejects the request. A launch never opts the child into switching.
+
+To qualify a Linux host, provide the same layer to the MCP, orchestration, provider-start and
+server-config services. Configure an absolute native picker executable, an absolute regular policy
+file and the expected compiled digest. The final policy path component must not be a symlink.
+Configuration errors stop activation. A policy change requires a matching picker and digest.
+
+The host supplies a trusted exporter for a complete Balveda inventory or a BB snapshot, plus
+sanitized `executor-headroom neon-status --json` observations and current governor checks.
+Use `quotaBridge` with a private directory and an authoritative initial `prior.json` file.
+The file records each lab's generation, observation time, prior floor and five-hour support.
+After a crashed writer, reconcile the directory lock against the authoritative generation before
+resuming. T3 never selects accounts. The host binds the existing broker instances and verifies
+the exact live model and effort. BB input requires a separate model restriction check.
+
+Only the owner can consent to sharing messages and history with the approved destinations.
+The host authority verifies the owner, scope, producer, holds, consent and remaining uses,
+reserves the command once, and excludes new background work through commit. It must verify
+the rendered history, prompt and attachments before delivery and reconcile uncertain admissions
+by command ID. A missing authority or required scan stops the operation.
+
+A fresh receipt confirming current ineligibility permits one immediate switch at an idle send.
+Missing or stale evidence returns `provider_unavailable` and leaves the draft unsent. A stored
+floor alone cannot bypass cooldown. While the current target qualifies, a different candidate
+needs two observations on distinct completed runs. After a switch, 30 minutes and three
+ordinary turns must also pass. Manual picks disable automatic routing. Disabling it leaves
+the active turn alone and retains the last eight redacted receipts.

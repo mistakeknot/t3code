@@ -1117,6 +1117,7 @@ export const ServerFeatureFlags = Schema.Struct({
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
 export const ServerConfig = Schema.Struct({
+  roleRouting: Schema.optional(Schema.Literal(1)),
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
   cwd: TrimmedNonEmptyString,

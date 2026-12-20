@@ -1,3 +1,4 @@
+import { Routing } from "../provider/RouteAdmission.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import {
   classifyCodexManagedError,
@@ -487,6 +488,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const routing = yield* Routing;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -970,6 +972,21 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
+      const verifyOutbound = (phase: "prepare" | "history" | "prompt", payload: unknown) => {
+        const ref = run.routeAdmissionRef;
+        if (!ref) return Effect.void;
+        const stop = new ProviderTurnStartError({ runId, cause: "scanner_stop" });
+        if (!routing) return Effect.fail(stop);
+        return routing.authority.outbound(ref, runId, phase, payload).pipe(
+          Effect.mapError(() => stop),
+          Effect.filterOrFail(
+            (allowed) => allowed === true,
+            () => stop,
+          ),
+          Effect.asVoid,
+        );
+      };
+      yield* verifyOutbound("prepare", { run, thread: projection.thread });
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -3265,10 +3282,24 @@ export const layer: Layer.Layer<
               ? {}
               : {
                   inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-                    session.injectHistory!({
-                      providerThread: targetThread,
-                      ...history,
-                    }),
+                    verifyOutbound("history", { providerThread: targetThread, ...history }).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterTurnStartError({
+                            driver: session.driver,
+                            threadId: projection.thread.id,
+                            providerThreadId: targetThread.id,
+                            runId,
+                            cause,
+                          }),
+                      ),
+                      Effect.andThen(
+                        session.injectHistory!({
+                          providerThread: targetThread,
+                          ...history,
+                        }),
+                      ),
+                    ),
                 }),
             persist: persistHandoff,
           });
@@ -3322,6 +3353,12 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
+          yield* verifyOutbound("prompt", {
+            targetThread,
+            input: prompted ? contextInput : startInput,
+            text,
+            attachments: [...missedAttachments, ...turnInput.message.attachments],
+          });
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??

@@ -157,6 +157,12 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+  readonly routing?: {
+    readonly enabled: boolean;
+    readonly expectedRevision: number;
+    readonly role?: import("@t3tools/contracts").PickerRole;
+    readonly clearManualPin?: boolean;
+  };
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
@@ -220,6 +226,7 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly autoRouteRevision?: number;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -792,6 +799,13 @@ export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread"
 export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadMetadata")(
   function* (input: UpdateThreadMetadataInput) {
     const commandId = yield* allocateCommandId(input);
+    if (input.routing)
+      return yield* dispatch({
+        type: "thread.role-routing.set",
+        threadId: input.threadId,
+        commandId,
+        ...input.routing,
+      });
     let result = null;
     if (
       input.title !== undefined ||
@@ -980,6 +994,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           : { idleCompaction: input.message.idleCompaction }),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+        ...(input.autoRouteRevision === undefined
+          ? {}
+          : { autoRouteRevision: input.autoRouteRevision }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.sourceProposedPlan === undefined
           ? {}
@@ -1011,6 +1028,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         : { idleCompaction: input.message.idleCompaction }),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+      ...(input.autoRouteRevision === undefined
+        ? {}
+        : { autoRouteRevision: input.autoRouteRevision }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.sourceProposedPlan === undefined
         ? {}

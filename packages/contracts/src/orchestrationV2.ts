@@ -599,7 +599,9 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+import { PickerRole, RoleRouting } from "./roleRouting.ts";
 export const OrchestrationV2AppThread = Schema.Struct({
+  roleRouting: Schema.optional(RoleRouting),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -952,6 +954,7 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
+  routeAdmissionRef: Schema.optional(Schema.String),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
@@ -2721,6 +2724,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  roleRouting: Schema.optional(RoleRouting),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -2820,6 +2824,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+  roleRouting: Schema.optional(RoleRouting),
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
@@ -3864,6 +3869,15 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
   }),
   Schema.Struct({
+    type: Schema.Literal("thread.role-routing.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    expectedRevision: NonNegativeInt,
+    enabled: Schema.Boolean,
+    role: Schema.optional(PickerRole),
+    clearManualPin: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.model-selection.set"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -3878,6 +3892,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    autoRouteRevision: Schema.optional(NonNegativeInt),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),

@@ -385,7 +385,11 @@ export function sendMessage(
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+    pick &&
+    (settings.modelSelection !== undefined ||
+      !modelSelectionsEqual(pick, thread.projection.thread.modelSelection))
+      ? pick
+      : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -434,7 +438,15 @@ export function sendMessage(
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
         },
-        ...(modelSelection ? { modelSelection } : {}),
+        ...(modelSelection
+          ? { modelSelection }
+          : thread.projection.thread.roleRouting?.enabled &&
+              !running &&
+              !input.freshContext &&
+              !input.compactFirst &&
+              !input.followUp
+            ? { autoRouteRevision: thread.projection.thread.roleRouting.revision }
+            : {}),
         runtimeMode,
         interactionMode,
         dispatchMode,

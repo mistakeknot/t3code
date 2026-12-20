@@ -1,3 +1,5 @@
+import { Button } from "./ui/button";
+import { AuthProvidersManageScope } from "@t3tools/contracts";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -629,6 +631,7 @@ export default function ChatView(props: ChatViewProps) {
     selectShellWorktreePath,
   );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canSetRouting = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -3639,7 +3642,10 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const routing = serverProjection?.thread.roleRouting;
   const { onSend, captureDetachedSend } = useComposerSend({
+    autoRouteRevision:
+      routing?.enabled && !composerModelSelectionExplicit ? routing.revision : undefined,
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -4456,6 +4462,56 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {isServerThread &&
+                    canOperateThread &&
+                    canSetRouting &&
+                    serverProjection &&
+                    (serverConfig?.roleRouting === 1 || routing?.enabled) ? (
+                      <details className="px-3 py-1 text-xs text-muted-foreground">
+                        <summary className="cursor-pointer">
+                          {routing?.enabled ? messages(msg("Auto")) : messages(msg("Manual"))} ·{" "}
+                          {serverProjection.thread.modelSelection.model}{" "}
+                          {routing?.receipts[0]?.outcome}
+                        </summary>
+                        <div className="flex flex-wrap items-center gap-2 py-1">
+                          {!routing?.enabled
+                            ? messages(
+                                msg(
+                                  "Auto can send messages and history to OpenAI, Anthropic and Google between turns.",
+                                ),
+                              )
+                            : null}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void updateThreadMetadata({
+                                environmentId,
+                                input: {
+                                  threadId: serverProjection.thread.id,
+                                  routing: {
+                                    expectedRevision: routing?.revision ?? 0,
+                                    enabled: !routing?.enabled,
+                                    clearManualPin: true,
+                                    role: "routine-execution",
+                                  },
+                                },
+                              })
+                            }
+                          >
+                            {routing?.enabled
+                              ? messages(msg("Keep this model"))
+                              : messages(msg("Enable Auto"))}
+                          </Button>
+                        </div>
+                        {routing?.receipts.map((r) => (
+                          <div key={r.id}>
+                            {r.at} · {r.previous?.model} → {r.next.model} · {r.pick.pace_band} ·{" "}
+                            {r.reason} · {r.handoff} · {r.outcome}
+                          </div>
+                        ))}
+                      </details>
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

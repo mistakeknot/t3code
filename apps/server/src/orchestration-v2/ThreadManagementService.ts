@@ -565,6 +565,9 @@ export interface ThreadManagementServiceShape {
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
+  readonly strictReceipt?: (
+    commandId: CommandId,
+  ) => Effect.Effect<boolean, CommandReceiptStore.CommandReceiptStoreV2Error>;
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
@@ -870,6 +873,7 @@ const make = Effect.gen(function* () {
               ),
             );
       case "message.dispatch":
+        if (command.autoRouteRevision !== undefined) return Effect.void;
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
@@ -2402,6 +2406,9 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
+    strictReceipt: Effect.fn("ThreadManagementService.strictReceipt")((commandId) =>
+      receipts.getByCommandId(commandId).pipe(Effect.map(Option.isSome)),
+    ),
     waitForThread,
     settleAfterRun,
     settleThread,

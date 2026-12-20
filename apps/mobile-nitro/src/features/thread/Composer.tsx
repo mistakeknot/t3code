@@ -146,7 +146,9 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { sendMessage, threadEnvironment } from "../../state/threads.ts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthProvidersManageScope } from "@t3tools/contracts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -806,9 +808,12 @@ export const Composer = memo(function Composer(props: {
     (presentation) => presentation?.connection.phase === "connected",
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
-    connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+    connected &&
+    !picks.routing?.enabled &&
+    isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
@@ -1690,6 +1695,49 @@ export const Composer = memo(function Composer(props: {
           {advisory.message}
         </Text>
       ) : null}
+      {canOperate && canManage && (picks.config?.roleRouting === 1 || picks.routing?.enabled) ? (
+        <Pressable
+          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
+          onPress={async () => {
+            const enabled = !picks.routing?.enabled;
+            if (
+              enabled &&
+              (await showAlert(
+                m(msg("Enable Auto")),
+                m(
+                  msg(
+                    "Auto can send messages and history to OpenAI, Anthropic and Google between turns.",
+                  ),
+                ),
+                [{ title: m(msg("Cancel")), style: "cancel" }, { title: m(msg("Enable Auto")) }],
+              )) !== 1
+            )
+              return;
+            await runAtomCommand(appAtomRegistry, threadEnvironment.updateMetadata, {
+              environmentId,
+              input: {
+                threadId: props.threadRef.threadId,
+                routing: {
+                  enabled,
+                  expectedRevision: picks.routing?.revision ?? 0,
+                  clearManualPin: true,
+                  role: "routine-execution",
+                },
+              },
+            });
+          }}
+        >
+          <Text fontSize={13} color={theme.primaryText}>
+            {picks.routing?.enabled ? m(msg("Keep this model")) : m(msg("Enable Auto"))}
+          </Text>
+        </Pressable>
+      ) : null}
+      {picks.routing?.receipts.slice(0, 1).map((r) => (
+        <Text fontSize={12} color={theme.primaryText} key={r.id}>
+          {r.at} · {r.previous?.model ?? ""} → {r.next.model} · {r.reason} · {r.handoff} ·{" "}
+          {r.outcome}
+        </Text>
+      ))}
       {modelUnavailable ? (
         <Pressable
           onPress={() => openModelPicker(props.threadRef)}

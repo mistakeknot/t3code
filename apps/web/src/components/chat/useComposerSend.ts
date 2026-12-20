@@ -237,6 +237,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly autoRouteRevision?: number | undefined;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -1651,7 +1652,9 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(input.autoRouteRevision === undefined
+            ? { modelSelection: ctxSelectedModelSelection }
+            : {}),
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
         },
@@ -1734,7 +1737,11 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(input.autoRouteRevision === undefined
+            ? { modelSelection: ctxSelectedModelSelection }
+            : !bootstrap && !compactBeforeSend && !freshArm && turnDispatchMode === "auto"
+              ? { autoRouteRevision: input.autoRouteRevision }
+              : {}),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

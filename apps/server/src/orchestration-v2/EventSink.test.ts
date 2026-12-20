@@ -1137,6 +1137,50 @@ describe("EventSinkV2 batching and isolation", () => {
 });
 
 it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
+  it.effect(
+    "rejects a changed routing dependency or expired lease before reserving a command",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:route");
+        const commandId = CommandId.make("command:route");
+        const child = makeThread(ThreadId.make("thread:child"), now);
+        const before = yield* sink.latestSequence({ threadId: child.id });
+        yield* sink.write({ events: [threadCreatedEvent("child:created", child)] });
+        const after = yield* sink.latestSequence({ threadId: child.id });
+        assert.isAbove(after, before);
+        for (const [sequence, lease] of [
+          [before, true],
+          [after, false],
+        ] as const) {
+          const result = yield* Effect.exit(
+            sink.commitCommand({
+              commandId,
+              threadId,
+              commandType: "message.dispatch",
+              acceptedAt: now,
+              routeGuard: { sequences: new Map([[child.id, sequence]]), valid: () => lease },
+              events: [threadCreatedEvent("thread:created", makeThread(threadId, now))],
+              effects: [
+                {
+                  id: "effect:route",
+                  commandId,
+                  threadId,
+                  request: { type: "provider-turn.start", runId: RunId.make("run:route") },
+                },
+              ],
+            }),
+          );
+          assert.isTrue(Exit.isFailure(result));
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(commandId)));
+          assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+          assert.equal(yield* sink.latestSequence({ threadId }), 0);
+        }
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
   it.effect("projects oversized tool bodies once before replay and live RPC retention", () =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;

@@ -2413,6 +2413,16 @@ export function threadShellFromProjection(
     title: projection.thread.title,
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
+    ...(projection.thread.roleRouting
+      ? {
+          roleRouting: {
+            ...projection.thread.roleRouting,
+            consentRef: undefined,
+            candidate: undefined,
+            receipts: projection.thread.roleRouting.receipts.slice(0, 1),
+          },
+        }
+      : {}),
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     branch: projection.thread.branch,
@@ -2723,6 +2733,16 @@ function shellFromState(input: {
     title: input.state.thread.title,
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
+    ...(input.state.thread.roleRouting
+      ? {
+          roleRouting: {
+            ...input.state.thread.roleRouting,
+            consentRef: undefined,
+            candidate: undefined,
+            receipts: input.state.thread.roleRouting.receipts.slice(0, 1),
+          },
+        }
+      : {}),
     runtimeMode: input.state.thread.runtimeMode,
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,

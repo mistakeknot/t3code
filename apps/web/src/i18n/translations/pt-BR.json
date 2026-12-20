@@ -1,4 +1,7 @@
 {
+  "8fbd12afafa3af1e": "Ativar seleção automática",
+  "561ac7387ae47098": "Manter este modelo",
+  "6b00a331bd33204b": "Entre turnos, a seleção automática pode enviar mensagens e histórico para OpenAI, Anthropic e Google.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",

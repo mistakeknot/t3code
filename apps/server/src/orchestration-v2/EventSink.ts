@@ -19,6 +19,7 @@ import {
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -224,6 +225,10 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
+    readonly routeGuard?: {
+      readonly valid: (now: number) => boolean;
+      readonly sequences: ReadonlyMap<ThreadId, number>;
+    };
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -1110,6 +1115,14 @@ const layerBase: Layer.Layer<
       const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
+          if (input.routeGuard) {
+            for (const [threadId, sequence] of input.routeGuard.sequences) {
+              if ((yield* eventStore.latestSequence({ threadId })) !== sequence)
+                return yield* new EventSinkWriteError({ eventCount: input.events.length });
+            }
+            if (!input.routeGuard.valid(yield* Clock.currentTimeMillis))
+              return yield* new EventSinkWriteError({ eventCount: input.events.length });
+          }
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,

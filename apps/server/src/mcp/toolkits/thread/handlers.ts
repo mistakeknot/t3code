@@ -317,6 +317,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         } = yield* readThread(input.threadId);
         return {
           threadId: thread.id,
+          ...(thread.roleRouting
+            ? {
+                roleRouting: {
+                  ...thread.roleRouting,
+                  consentRef: undefined,
+                  candidate: undefined,
+                  receipts: thread.roleRouting.receipts.slice(0, 1),
+                },
+              }
+            : {}),
           modelSelection: thread.modelSelection,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,

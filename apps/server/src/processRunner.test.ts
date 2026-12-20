@@ -311,6 +311,35 @@ const expectHelperPid = (stdout: string) => {
 };
 
 describe("ProcessRunner.layer", () => {
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "runs an isolated native picker with only its explicit environment and bounded output",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const input = {
+          command: process.execPath,
+          args: ["-e", "console.log(Object.keys(process.env).sort().join(','))"],
+          env: { LANG: "C" },
+          isolated: true,
+          stdin: "",
+          cwd: "/",
+          timeout: 2000,
+          maxOutputBytes: 65536,
+        };
+        const invocation = yield* runner.run(input);
+        expect(invocation.stdout.trim()).toBe("LANG");
+        for (const stream of ["stdout", "stderr"]) {
+          const overflow = yield* runner
+            .run({ ...input, args: ["-e", "process." + stream + ".write('x'.repeat(65537))"] })
+            .pipe(Effect.flip);
+          expect(overflow._tag).toBe("ProcessOutputLimitError");
+        }
+        const timeout = yield* runner
+          .run({ ...input, args: ["-e", "setInterval(()=>{}, 1000)"], timeout: 100 })
+          .pipe(Effect.flip);
+        expect(timeout._tag).toBe("ProcessTimeoutError");
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
+  );
   // Forking the server for every git call stalls its event loop in proportion to its RSS.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "launches commands from a helper process instead of forking the server",

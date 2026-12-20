@@ -168,7 +168,9 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+import { RoleRouting } from "@t3tools/contracts";
 const threadConfiguration = Schema.Struct({
+  roleRouting: Schema.optional(RoleRouting),
   threadId: ThreadId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,

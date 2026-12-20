@@ -141,6 +141,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
+    routing: shell?.roleRouting,
     config,
     projectId,
     options,

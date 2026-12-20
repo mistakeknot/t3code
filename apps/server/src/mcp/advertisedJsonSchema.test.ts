@@ -77,6 +77,28 @@ const advertisedOptions = (
   return node;
 };
 
+it("advertises the closed local picker roles for delegation", () => {
+  const role = advertisedOptions(OrchestratorToolkit.tools.delegate_task, ["routePolicy", "role"]);
+  expect(role).toMatchObject({
+    enum: [
+      "implementation",
+      "research",
+      "routine-execution",
+      "architecture",
+      "review",
+      "independent_review",
+      "cross-lab-review",
+      "critical_security_gates",
+      "critical_merge_gates",
+      "complex_judgment",
+      "security_and_high_blast_radius",
+      "security_contracts",
+      "notion-direct-mcp",
+      "fable",
+    ],
+  });
+});
+
 const optionObjectMap = {
   type: "object",
   additionalProperties: { anyOf: [{ type: "string" }, { type: "boolean" }] },

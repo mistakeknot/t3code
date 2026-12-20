@@ -1,3 +1,4 @@
+import { RouteOwner, Routing } from "./provider/RouteAdmission.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -2273,6 +2274,7 @@ export const layerServerConfigWsRpc = (options: {
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
+      const routeService = yield* Routing;
       const withMcpFailures = (
         providers: ReadonlyArray<ServerProvider>,
         failures: Effect.Success<typeof mcpSessions.startupFailures>,
@@ -2421,6 +2423,7 @@ export const layerServerConfigWsRpc = (options: {
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
+          ...(routeService && canManageProviders ? { roleRouting: 1 as const } : {}),
           threadFind: true,
           threadFindProgressive: true,
           threadFindServerSkills: true,
@@ -3221,6 +3224,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         },
                       )
                   ).pipe(
+                    Effect.provideService(RouteOwner, currentSession),
                     Effect.provide(intakeContext),
                     Effect.provideService(
                       CanRememberProjectApproval,

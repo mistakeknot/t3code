@@ -1,4 +1,7 @@
 {
+  "8fbd12afafa3af1e": "Enable Auto",
+  "561ac7387ae47098": "Keep this model",
+  "6b00a331bd33204b": "Auto can send messages and history to OpenAI, Anthropic and Google between turns.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",

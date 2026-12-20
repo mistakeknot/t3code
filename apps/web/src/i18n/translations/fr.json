@@ -1,4 +1,7 @@
 {
+  "8fbd12afafa3af1e": "Activer le mode automatique",
+  "561ac7387ae47098": "Garder ce modèle",
+  "6b00a331bd33204b": "Entre deux tours, le mode automatique peut envoyer les messages et l’historique à OpenAI, Anthropic et Google.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",

@@ -1,3 +1,7 @@
+import { Routing, RouteDecision, exactSelection } from "../provider/RouteAdmission.ts";
+import { reviewRole } from "../provider/RolePicker.ts";
+import { pickerRoles } from "@t3tools/contracts";
+import * as Semaphore from "effect/Semaphore";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
@@ -1594,6 +1598,8 @@ function threadListRowsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const routing = yield* Routing;
+  const routingLocks = new Map<string, { gate: Semaphore.Semaphore; users: number }>();
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -3257,6 +3263,9 @@ const make = Effect.gen(function* () {
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
         parentThreadId: parent?.thread.id ?? null,
+        ...(routing && parent && !scope.client
+          ? { roleRouting: { version: 1 as const, localOnly: true as const, roles: pickerRoles } }
+          : {}),
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
         inheritedOptions:
@@ -3328,6 +3337,19 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+      if (input.routePolicy !== undefined) {
+        if (
+          Object.hasOwn(input, "target") ||
+          callerScope.client ||
+          (input.role === "review" && !reviewRole(input.routePolicy.role)) ||
+          (reviewRole(input.routePolicy.role) && !input.routePolicy.excludeLab)
+        )
+          return yield* failure(
+            "invalid_request",
+            "Local routePolicy requires no target and a valid role and exclusion.",
+          );
+        if (!routing) return yield* failure("provider_unavailable", "Routing is unavailable.");
+      }
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
@@ -3376,15 +3398,76 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "delegate-task",
       });
-      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const routeError = (error: unknown) =>
+        failure(
+          "provider_unavailable",
+          error === "picker_configuration"
+            ? "Picker configuration rejected."
+            : "Routing is unavailable.",
+        );
+      const resolvePolicy = Effect.fn("OrchestratorMcpService.resolvePolicy")(function* () {
+        if (!input.routePolicy) return undefined;
+        if (!routing || !threadManagement.strictReceipt) return yield* routeError(null);
+        const lock = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const entry = routingLocks.get(commandId) ?? {
+              gate: Semaphore.makeUnsafe(1),
+              users: 0,
+            };
+            entry.users++;
+            routingLocks.set(commandId, entry);
+            return entry;
+          }),
+          (entry) =>
+            Effect.sync(() => {
+              if (--entry.users === 0) routingLocks.delete(commandId);
+            }),
+        );
+        yield* lock.gate.takeScoped(1);
+        if (yield* threadManagement.strictReceipt(commandId).pipe(Effect.mapError(routeError))) {
+          const replay = yield* routing.authority
+            .replay(commandId, parent.thread.id, input)
+            .pipe(Effect.mapError(routeError));
+          return { replay };
+        }
+        const decision = yield* routing
+          .choose({
+            kind: "launch",
+            commandId,
+            policy: input.routePolicy,
+            thread: parent.thread,
+            input,
+            sessionId: scope.thread.providerSessionId,
+          })
+          .pipe(Effect.mapError(routeError));
+        const provider = providers.find((p) => p.instanceId === decision.selection.instanceId);
+        if (!provider || !exactSelection(provider, decision.receiptForTarget))
+          return yield* routeError(null);
+        return { decision };
+      });
+      const route = yield* resolvePolicy();
+      if (route?.replay) {
+        const { taskId, receipt } = route.replay;
+        return { ...(yield* readTask(scope, taskId, false, true)), routeReceipt: receipt };
+      }
+      const decision = route?.decision;
+      const isRetryOfAcceptedDelegation =
+        !decision && (yield* threadManagement.hasReceipt(commandId));
+      const resolved = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: decision
+          ? {
+              providerInstanceId: decision.selection.instanceId,
+              model: decision.selection.model,
+              options: decision.selection.options,
+            }
+          : input.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const target = decision ? { ...resolved, modelSelection: decision.selection } : resolved;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3505,6 +3588,7 @@ const make = Effect.gen(function* () {
               completionWake: input.mode === "wait" ? "settled_only" : "always",
             })
             .pipe(
+              Effect.provideService(RouteDecision, decision),
               Effect.mapError((error) =>
                 error._tag === "ThreadManagementProviderInstanceDisabledError"
                   ? threadManagementFailure(error)
@@ -3542,12 +3626,20 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const response = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          const creation = result.storedEvents.find(
+            (e) => e.event.type === "thread.created" && e.event.threadId === childThreadId,
+          )?.event;
+          const routeReceipt =
+            creation?.type === "thread.created"
+              ? creation.payload.roleRouting?.receipts[0]
+              : undefined;
+          return routeReceipt ? { ...response, routeReceipt } : response;
         }),
       );
-    }),
+    }, Effect.scoped),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);

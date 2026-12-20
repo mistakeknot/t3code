@@ -17,6 +17,7 @@ import {
   type OrchestratorMcpThreadListResult,
   type Project,
   OrchestratorMcpTarget,
+  OrchestratorMcpDelegateTaskInput,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -102,6 +103,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+const decodeDelegation = Schema.decodeEffect(OrchestratorMcpDelegateTaskInput);
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -2487,6 +2489,27 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
+  it.effect("rejects ambiguous routing before resolving a parent or forwarding", () =>
+    Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (const target of [
+        {},
+        { options: {} },
+        "{}",
+        '{"model":"example"}',
+        { environmentId: "remote" },
+      ]) {
+        const input = yield* decodeDelegation({
+          task: "Example",
+          target,
+          routePolicy: { role: "implementation" },
+        });
+        const error = yield* service.delegateTask(scope, input).pipe(Effect.flip);
+        assert.equal(error.code, "invalid_request");
+        assert.match(error.message, /routePolicy/);
+      }
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
   it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
     "rechecks a delegated model that is %s",
     (availability) =>

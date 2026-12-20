@@ -1,4 +1,6 @@
 import { Button } from "../../components/ui/Button";
+import { threadEnvironment } from "../../state/threads";
+import { AuthProvidersManageScope } from "@t3tools/contracts";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -380,8 +382,36 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
+  const routing = props.selectedThread.roleRouting;
+  const manageDenied = useEnvironmentScopeDenied(props.environmentId, AuthProvidersManageScope);
+  const updateRouting = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: true });
+  const toggleRouting = () => {
+    const apply = () =>
+      void updateRouting({
+        environmentId: props.environmentId,
+        input: {
+          threadId: props.selectedThread.id,
+          routing: {
+            enabled: !routing?.enabled,
+            expectedRevision: routing?.revision ?? 0,
+            clearManualPin: true,
+            role: "routine-execution",
+          },
+        },
+      });
+    if (routing?.enabled) return apply();
+    Dialog.alert(
+      gt`Enable Auto`,
+      gt`Auto can send messages and history to OpenAI, Anthropic and Google between turns.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Enable Auto`, onPress: apply },
+      ],
+    );
+  };
   const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
   const modelUnavailable =
+    !routing?.enabled &&
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
       workspaceConfig,
@@ -1032,6 +1062,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {dictationError}
           </ComposerPopoverAnchor>
         ) : null}
+        {!props.isDraft &&
+        props.canOperateThread &&
+        !manageDenied &&
+        (props.serverConfig?.roleRouting === 1 || routing?.enabled) ? (
+          <Button
+            tone="text"
+            label={routing?.enabled ? gt`Keep this model` : gt`Enable Auto`}
+            onPress={toggleRouting}
+          />
+        ) : null}
+        {routing?.receipts.slice(0, 1).map((r) => (
+          <Text className="text-xs text-foreground-muted" key={r.id}>
+            {r.at} · {r.previous?.model} → {r.next.model} · {r.reason} · {r.handoff} · {r.outcome}
+          </Text>
+        ))}
         {modelUnavailable ? (
           <Button
             label={gt`Model unavailable. Open model settings.`}

@@ -817,7 +817,7 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    if (modelUnavailable) {
+    if (modelUnavailable && !(selectedThreadShell.roleRouting?.enabled && !draft.modelSelection)) {
       alertModelUnavailable();
       return null;
     }
@@ -935,7 +935,11 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      ...(selectedThreadShell.roleRouting?.enabled && !draft.modelSelection
+        ? !freshContext && !compactBeforeSend && followUpDispatchMode === null
+          ? { autoRouteRevision: selectedThreadShell.roleRouting.revision }
+          : {}
+        : { modelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend

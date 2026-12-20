@@ -1,6 +1,9 @@
+import { RouteOwner, Routing, type RouteAuthority } from "../provider/RouteAdmission.ts";
+import { AuthSessionId } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
+  MessageId,
   CommandId,
   ProjectId,
   ProviderDriverKind,
@@ -42,6 +45,147 @@ const layerTest = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
+);
+
+it.effect("persists a same-model pin, rejects agent opt-in and leaves a held draft unsent", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:routing");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("routing:create"),
+      threadId,
+      projectId: ProjectId.make("project:receipt-race"),
+      title: "Routing",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const read = orchestrator.getThreadProjection(threadId);
+    assert.isUndefined((yield* read).thread.roleRouting);
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      modelSelection,
+      threadId,
+      commandId: CommandId.make("routing:pin"),
+    });
+    const pin = (yield* read).thread.roleRouting;
+    assert.equal(pin?.pin, "manual");
+    const enable = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "thread.role-routing.set",
+        commandId: CommandId.make("routing:enable"),
+        threadId,
+        enabled: true,
+        role: "implementation",
+        clearManualPin: true,
+        expectedRevision: 1,
+      }),
+    );
+    assert.isTrue(Exit.isFailure(enable));
+    const send = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("routing:send"),
+        threadId,
+        autoRouteRevision: 1,
+        messageId: MessageId.make("draft"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Draft",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      }),
+    );
+    assert.isTrue(Exit.isFailure(send));
+    const held = yield* read;
+    assert.deepEqual(held.thread.roleRouting, pin);
+    assert.isEmpty(held.runs);
+    assert.isEmpty(held.messages);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "commits owner consent once and fences competing revisions even with an idle thread",
+  () => {
+    const denied = Effect.fail("provider_unavailable" as const);
+    let consents = 0;
+    const authority: RouteAuthority = {
+      bridge: { collect: denied, compareAndSwap: () => denied },
+      authorize: () => denied,
+      catalog: () => denied,
+      current: () => denied,
+      reserve: () => denied,
+      replay: () => denied,
+      outbound: () => denied,
+      consent: () =>
+        Effect.sync(() => {
+          consents++;
+          return "00000000-0000-4000-8000-000000000000";
+        }),
+    };
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:consent");
+      const selected = {
+        instanceId,
+        model: "gpt-6.3-astra",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("consent:create"),
+        threadId,
+        projectId: ProjectId.make("project:receipt-race"),
+        title: "Consent",
+        modelSelection: selected,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const change = (id: string, expectedRevision: number, enabled: boolean) =>
+        orchestrator
+          .dispatch({
+            type: "thread.role-routing.set",
+            threadId,
+            commandId: CommandId.make(id),
+            expectedRevision,
+            enabled,
+            role: "implementation",
+          })
+          .pipe(
+            Effect.provideService(RouteOwner, {
+              sessionId: AuthSessionId.make("owner"),
+              subject: "owner",
+              method: "browser-session-cookie",
+              scopes: ["providers:manage", "orchestration:operate"],
+            }),
+          );
+      yield* change("consent:1", 0, true);
+      const replay = yield* change("consent:1", 0, true);
+      assert.equal(replay.replayed, true);
+      assert.equal(consents, 1);
+      const read = orchestrator.getThreadProjection(threadId);
+      assert.equal((yield* read).thread.roleRouting?.enabled, true);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(change("consent:stale", 0, true))));
+      yield* change("consent:2", 1, false);
+      const state = (yield* read).thread.roleRouting;
+      assert.equal(state?.enabled, false);
+      assert.equal(state?.revision, 2);
+      assert.isUndefined(state?.consentRef);
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(Layer.provide(Layer.succeed(Routing, { authority, choose: () => denied }))),
+      ),
+    );
+  },
 );
 
 it.effect("a command id reused concurrently for two threads succeeds for only one", () =>

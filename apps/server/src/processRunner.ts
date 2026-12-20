@@ -21,6 +21,7 @@ import {
 } from "@t3tools/provider-core/server/collectStreamText";
 
 export interface ProcessRunInput {
+  readonly isolated?: boolean;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   /**
@@ -305,12 +306,14 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
-  const extendEnv = input.env !== undefined;
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.command,
-    input.args,
-    input.env === undefined ? {} : { env: input.env, extendEnv },
-  );
+  const extendEnv = !input.isolated && input.env !== undefined;
+  const spawnCommand = input.isolated
+    ? { command: input.command, args: input.args, shell: false }
+    : yield* resolveSpawnCommand(
+        input.command,
+        input.args,
+        input.env === undefined ? {} : { env: input.env, extendEnv },
+      );
 
   const toSpawnError = (cause: unknown) =>
     new ProcessSpawnError({
@@ -327,9 +330,9 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const hostPlatform = yield* HostProcess.Platform;
   const options = {
     ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
-    ...(input.env !== undefined
+    ...(input.env !== undefined || input.isolated
       ? {
-          env: input.env,
+          env: input.env ?? {},
           extendEnv,
         }
       : {}),
@@ -337,7 +340,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   } satisfies ChildProcess.CommandOptions;
   const spawn = spawner
     .spawn(
-      input.shell
+      input.shell && !input.isolated
         ? ChildProcess.make(input.args.join(" "), [], { ...options, shell: spawnCommand.command })
         : ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             ...options,
