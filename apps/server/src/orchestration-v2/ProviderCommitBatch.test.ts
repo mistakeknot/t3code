@@ -580,6 +580,41 @@ it.effect.each([
   }),
 );
 
+it.effect.each(["failure", "control"] as const)(
+  "commits the last queued message snapshot before a %s",
+  (end) =>
+    Effect.gen(function* () {
+      const writer = yield* blockFirstCommit;
+      const recorder = yield* recordBatches(writer.block);
+      const leading = yield* recorder
+        .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(writer.started);
+      const first = snapshot("message", "start");
+      if (first.type !== "message.updated") return assert.fail("expected message");
+      const last = { ...first, message: { ...first.message, text: "final", streaming: false } };
+      const source = Stream.make(first, snapshot("message", "middle"), last);
+      const consumer = yield* recorder
+        .consume(
+          end === "failure"
+            ? Stream.concat(source, Stream.fail("provider failed"))
+            : Stream.concat(source, Stream.make(control)),
+          recorder.process,
+          Effect.succeed(false),
+        )
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(writer.release, undefined);
+      yield* Fiber.join(leading);
+      assert.equal(Exit.isFailure(yield* Fiber.join(consumer)), end === "failure");
+      assert.deepEqual((yield* Queue.takeAll(recorder.output)).flat(), [
+        event(-1),
+        last,
+        ...(end === "control" ? [control] : []),
+      ]);
+    }),
+);
+
 it.effect("makes streams wait to read more once the shared backlog is full", () =>
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;

@@ -79,6 +79,62 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("recovers a committed progress event and projection together from the WAL", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const original = path.join(dir, "original.sqlite");
+    const recovered = path.join(dir, "recovered.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`PRAGMA wal_autocheckpoint = 0`;
+      const snapshot = (version: number) =>
+        Effect.gen(function* () {
+          yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+            actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${"e" + version}, 'thread', 's', ${version}, 'turn-item.updated', 't',
+            'provider', ${JSON.stringify({ version })}, '{}', 2
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+          ) VALUES ('i','s',1,'dynamic_tool','running','t',${JSON.stringify({ version })})
+          ON CONFLICT(turn_item_id) DO UPDATE SET payload_json = excluded.payload_json
+        `;
+        });
+      yield* sql.withTransaction(snapshot(1));
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* snapshot(2);
+          // Copy before commit, while the original writer still owns the WAL.
+          yield* fs.copyFile(original, recovered);
+          yield* fs.copyFile(original + "-wal", recovered + "-wal");
+        }),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: original })));
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
+      assert.deepStrictEqual(
+        yield* sql`
+        SELECT e.stream_version, e.payload_json AS event, i.payload_json AS item
+        FROM orchestration_events AS e INDEXED BY idx_orchestration_events_agent_stream_sequence
+        JOIN orchestration_v2_projection_turn_items AS i ON e.stream_id = i.thread_id
+        WHERE e.aggregate_kind = 'thread' AND e.stream_id = 's' AND e.application_event_version = 2
+      `,
+        [{ stream_version: 1, event: '{"version":1}', item: '{"version":1}' }],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: recovered })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
