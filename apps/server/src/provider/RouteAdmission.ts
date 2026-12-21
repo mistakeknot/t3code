@@ -78,7 +78,14 @@ export interface RouteAuthority {
   readonly authorize: (
     intent: Intent,
   ) => HostResult<{ producer?: RouteLab; namedModel?: string; claudeOnly: boolean }>;
-  readonly catalog: (intent: Intent, target: RouteTarget) => HostResult<ServerProvider>;
+  // Bind each lab to the host-approved instance independently of the live catalog row.
+  readonly catalog: (
+    intent: Intent,
+    target: RouteTarget,
+  ) => HostResult<{
+    approvedInstanceId: ServerProvider["instanceId"];
+    provider: ServerProvider;
+  }>;
   readonly current: (
     intent: Intent,
     advice: Advice,
@@ -104,6 +111,7 @@ export interface RouteAuthority {
 export function exactSelection(
   provider: ServerProvider,
   target: RouteTarget,
+  instanceId: ServerProvider["instanceId"],
 ): ModelSelection | undefined {
   const id = Object.keys(target.options)[0]!;
   const models = provider.models.filter((m) => m.slug === target.model);
@@ -117,8 +125,7 @@ export function exactSelection(
     provider.status !== "ready" ||
     provider.auth.status !== "authenticated" ||
     provider.driver !== target.driverKind ||
-    (target.lab === "openai" && provider.instanceId !== "balvedacodex") ||
-    (target.lab === "anthropic" && provider.instanceId !== "balvedaclaude") ||
+    provider.instanceId !== instanceId ||
     models.length !== 1 ||
     descriptors?.length !== 1 ||
     d?.type !== "select" ||
@@ -183,8 +190,8 @@ function make(
     const now = yield* Clock.currentTimeMillis;
     const { pace_band: _, ...picked } = advice.target;
     if (auth.namedModel && auth.namedModel !== picked.model) return yield* unavailable;
-    const provider = yield* authority.catalog(intent, picked);
-    const selected = exactSelection(provider, picked);
+    const { provider, approvedInstanceId } = yield* authority.catalog(intent, picked);
+    const selected = exactSelection(provider, picked, approvedInstanceId);
     if (!selected) return yield* unavailable;
     const decision =
       intent.kind === "launch"
@@ -205,7 +212,8 @@ function make(
     let selection = selected;
     if (intent.kind === "send" && decision?.kind === "stay") {
       const current = intent.boundary.current;
-      const bound = exactSelection(yield* authority.catalog(intent, current), current);
+      const catalog = yield* authority.catalog(intent, current);
+      const bound = exactSelection(catalog.provider, current, catalog.approvedInstanceId);
       if (!bound || bound.instanceId !== intent.thread.modelSelection.instanceId)
         return yield* unavailable;
       selection = bound;

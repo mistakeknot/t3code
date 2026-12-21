@@ -114,6 +114,7 @@ export const RouteReceipt = Schema.Struct({
   admissionRef: Schema.String,
   handoff: Schema.Literals(["none", "full_thread_summary", "delta_since_target_last_seen"]),
   outcome: Schema.Literals(["committed", "started", "failed", "delivery_uncertain"]),
+  reconciledAtRevision: Schema.optional(NonNegativeInt),
   reason: Schema.Literals(["best_eligible", "start_failed", "delivery_uncertain"]),
 });
 export type RouteReceipt = typeof RouteReceipt.Type;

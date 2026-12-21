@@ -132,9 +132,15 @@ it("projects complete, deduplicated, anonymous pools and fixed-point Neon fracti
   for (const snapshot of invalid) expect(() => assemble(snapshot, now)).toThrow();
 });
 const target = routeTargets[0];
-const provider = (slug: string, high = true): ServerProvider => ({
-  instanceId: ProviderInstanceId.make("balvedacodex"),
-  driver: ProviderDriverKind.make("codex"),
+const hostInstance = ProviderInstanceId.make("host-codex");
+const provider = (
+  slug: string,
+  high = true,
+  driver = "codex",
+  option = "reasoningEffort",
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make("host-" + driver),
+  driver: ProviderDriverKind.make(driver),
   enabled: true,
   installed: true,
   version: "test",
@@ -151,7 +157,7 @@ const provider = (slug: string, high = true): ServerProvider => ({
       capabilities: {
         optionDescriptors: [
           {
-            id: "reasoningEffort",
+            id: option,
             type: "select",
             label: "Reasoning",
             options: [{ id: high ? "high" : "medium", label: "Level" }],
@@ -161,37 +167,16 @@ const provider = (slug: string, high = true): ServerProvider => ({
     },
   ],
 });
-it("never substitutes a personal instance, catalog alias or missing effort", () => {
-  const p = provider(target.model);
-  expect(exactSelection(p, target)).toBeDefined();
-  expect(
-    exactSelection({ ...p, instanceId: ProviderInstanceId.make("codex") }, target),
-  ).toBeUndefined();
-  const neon = routeTargets[1];
+it.each(routeTargets)("binds $model to the host instance and exact catalog entry", (entry) => {
+  const instanceId = ProviderInstanceId.make("host-" + entry.driverKind);
   for (const [slug, high, allowed] of [
-    [neon.model, true, true],
-    [neon.model + "-high", true, false],
-    [neon.model, false, false],
+    [entry.model, true, true],
+    [entry.model + "-high", true, false],
+    [entry.model, false, false],
   ] as const) {
-    const source = provider(slug, high);
-    const match = exactSelection(
-      {
-        ...source,
-        driver: ProviderDriverKind.make("antigravity"),
-        instanceId: ProviderInstanceId.make("approved"),
-        models: source.models.map((m) => ({
-          ...m,
-          capabilities: {
-            optionDescriptors: m.capabilities!.optionDescriptors!.map((d) => ({
-              ...d,
-              id: "thought_level",
-            })),
-          },
-        })),
-      },
-      neon,
-    );
-    expect(!!match).toBe(allowed);
+    const source = provider(slug, high, entry.driverKind, Object.keys(entry.options)[0]);
+    expect(!!exactSelection(source, entry, instanceId)).toBe(allowed);
+    expect(exactSelection(source, entry, ProviderInstanceId.make("personal"))).toBeUndefined();
   }
 });
 const output = (at: number, mode: string, google?: boolean) => {
@@ -321,7 +306,7 @@ it.effect(
             admissionRef: "00000000-0000-4000-8000-000000000000",
             release: Effect.void,
           };
-          const selection = exactSelection(provider(target.model), target)!;
+          const selection = exactSelection(provider(target.model), target, hostInstance)!;
           const restrictions = {
             inventoryRef: base.inventoryRef,
             generation: 5,
@@ -388,7 +373,8 @@ it.effect("binds sanitized receipts without granting auto consent on launch", ()
         compareAndSwap: () => Effect.succeed(true),
       },
       authorize: () => Effect.succeed({ claudeOnly: false }),
-      catalog: () => Effect.succeed(provider(target.model)),
+      catalog: () =>
+        Effect.succeed({ provider: provider(target.model), approvedInstanceId: hostInstance }),
       consent: () => Effect.fail("provider_unavailable"),
       current: () => Effect.succeed("available"),
       outbound: () => Effect.succeed(false),
@@ -427,7 +413,7 @@ it.effect("binds sanitized receipts without granting auto consent on launch", ()
     const receipt = route.receipt(RunId.make("run"), "none");
     expect(receipt.next).toEqual(target);
     expect(receipt.pick.policy_verified).toBe(true);
-    expect(JSON.stringify(receipt)).not.toMatch(/private|weekly_pct|five_hour_pct|balvedacodex/);
+    expect(JSON.stringify(receipt)).not.toMatch(/private|weekly_pct|five_hour_pct|host-codex/);
     const thread = idleThreadProjection(liveThreadShell(ThreadId.make("owner"))).thread;
     const commandId = CommandId.make("send");
     const send = () =>
@@ -486,6 +472,6 @@ it.effect("binds sanitized receipts without granting auto consent on launch", ()
     const change = switched.receipt(RunId.make("next"), "full_thread_summary");
     expect(change.previous).toEqual(routeTargets[1]);
     expect(change.next).toEqual(target);
-    expect(JSON.stringify(change)).not.toMatch(/private|weekly_pct|five_hour_pct|balvedacodex/);
+    expect(JSON.stringify(change)).not.toMatch(/private|weekly_pct|five_hour_pct|host-codex/);
   }),
 );

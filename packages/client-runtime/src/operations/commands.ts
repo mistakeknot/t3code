@@ -159,7 +159,7 @@ export type MarkThreadUnreadInput = ThreadCommandInput;
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly routing?: {
     readonly enabled: boolean;
-    readonly expectedRevision: number;
+    readonly expectedRevision?: number;
     readonly role?: import("@t3tools/contracts").PickerRole;
     readonly clearManualPin?: boolean;
   };

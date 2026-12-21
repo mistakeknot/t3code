@@ -16,6 +16,8 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  type RouteReceipt,
+  routeTargets,
   RunId,
   ThreadId,
   TurnItemId,
@@ -111,6 +113,36 @@ export function makeThread(
     ...overrides,
   };
 }
+
+const at = "2026-12-20T01:00:00Z";
+export const switchReceipt: RouteReceipt = {
+  v: 1,
+  id: "receipt",
+  requestKey: "request",
+  runId: RunId.make("send"),
+  at,
+  kind: "switch",
+  previous: routeTargets[0],
+  next: routeTargets[1],
+  admissionRef: "grant",
+  handoff: "none",
+  reason: "best_eligible",
+  outcome: "committed",
+  pick: {
+    schema_version: 1,
+    status: "selected",
+    reason: "best_eligible",
+    policy_sha256: "a".repeat(64),
+    policy_verified: true,
+    evaluated_at: at,
+    role: "implementation",
+    exclude_lab: "",
+    claude_only: false,
+    fallback: false,
+    pace_band: "surplus",
+    headroom: { google: { pace_band: "surplus", five_supported: true, eligible: true } },
+  },
+};
 
 export function makeRun(
   threadId: ThreadId,

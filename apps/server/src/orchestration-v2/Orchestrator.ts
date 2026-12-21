@@ -1,4 +1,4 @@
-import { reconcileReceipts } from "./RouteReceiptReactor.ts";
+import { receiptsAfterConsent, reconcileReceipts } from "./RouteReceiptReactor.ts";
 import { Routing, RouteOwner, RouteDecision } from "../provider/RouteAdmission.ts";
 import { decideBoundary, manualPin, recognized } from "./IdleRoutePolicy.ts";
 import { reviewRole } from "../provider/RolePicker.ts";
@@ -18447,10 +18447,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !session ||
           !thread ||
           !session.scopes.includes("providers:manage") ||
-          command.expectedRevision !== (old?.revision ?? 0)
+          (command.enabled && command.expectedRevision !== (old?.revision ?? 0))
         )
           return yield* routeFailure(command);
-        const revision = command.expectedRevision + 1;
+        const revision = (old?.revision ?? 0) + 1;
         let state: import("@t3tools/contracts").RoleRouting = {
           ...old,
           enabled: false,
@@ -18481,7 +18481,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .consent(session, thread, command)
             .pipe(Effect.mapError(() => routeFailure(command)));
           if (!/^[a-f0-9-]{36}$/.test(consentRef)) return yield* routeFailure(command);
-          state = { ...state, enabled: true, pin: "none", role: command.role, consentRef };
+          state = {
+            ...state,
+            enabled: true,
+            pin: "none",
+            role: command.role,
+            consentRef,
+            receipts: receiptsAfterConsent(old),
+          };
         }
         yield* emit(
           events,

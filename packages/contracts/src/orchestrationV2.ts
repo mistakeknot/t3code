@@ -3872,7 +3872,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.role-routing.set"),
     commandId: CommandId,
     threadId: ThreadId,
-    expectedRevision: NonNegativeInt,
+    expectedRevision: Schema.optional(NonNegativeInt),
     enabled: Schema.Boolean,
     role: Schema.optional(PickerRole),
     clearManualPin: Schema.optional(Schema.Boolean),

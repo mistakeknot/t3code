@@ -109,7 +109,11 @@ export function decideBoundary(
   });
   if (
     !state?.enabled ||
-    state.receipts.some((r) => r.outcome !== "started") ||
+    state.receipts.some(
+      (r) =>
+        r.outcome === "committed" ||
+        (r.outcome !== "started" && r.reconciledAtRevision === undefined),
+    ) ||
     c.createdBy !== "user" ||
     ordinary.at(-1)?.id !== latest?.id ||
     p.messages.some((m) => m.streaming) ||

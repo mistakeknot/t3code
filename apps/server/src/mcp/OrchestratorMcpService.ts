@@ -3441,7 +3441,10 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(routeError));
         const provider = providers.find((p) => p.instanceId === decision.selection.instanceId);
-        if (!provider || !exactSelection(provider, decision.receiptForTarget))
+        if (
+          !provider ||
+          !exactSelection(provider, decision.receiptForTarget, decision.selection.instanceId)
+        )
           return yield* routeError(null);
         return { decision };
       });

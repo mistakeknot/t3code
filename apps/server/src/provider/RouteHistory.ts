@@ -20,7 +20,9 @@ const encode = Schema.encodeEffect(serialized);
 const unavailable = () => "provider_unavailable" as const;
 
 // The host provisions one private directory and authoritative bootstrap file per environment.
-// A crashed writer leaves the lock in place until the host reconciles its generation.
+// After a crash, stop all writers and reconcile prior.json with authoritative generations
+// and floor history. Only then discard writing/next, remove the empty writing directory
+// and restart. Never promote a partial file or infer exclusive access from lock age.
 export const quotaBridge = Effect.fn("RouteHistory.quotaBridge")(function* (
   directory: string,
   read: Effect.Effect<Omit<Snapshot, "prior">, "provider_unavailable">,

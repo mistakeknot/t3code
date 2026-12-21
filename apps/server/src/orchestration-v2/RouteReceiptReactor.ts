@@ -1,4 +1,20 @@
-import type { OrchestrationV2ThreadProjection, RouteReceipt } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  RoleRouting,
+  RouteReceipt,
+} from "@t3tools/contracts";
+
+// Only an explicit off → on transition acknowledges terminal failures. A committed
+// switch can still fail after consent, so it must retain its hold across the transition.
+export function receiptsAfterConsent(previous: RoleRouting | undefined) {
+  if (!previous || previous.enabled) return previous?.receipts ?? [];
+  return previous.receipts.map((receipt) =>
+    (receipt.outcome === "failed" || receipt.outcome === "delivery_uncertain") &&
+    receipt.reconciledAtRevision === undefined
+      ? { ...receipt, reconciledAtRevision: previous.revision + 1 }
+      : receipt,
+  );
+}
 
 export function reconcileReceipts(projection: {
   thread: OrchestrationV2ThreadProjection["thread"];

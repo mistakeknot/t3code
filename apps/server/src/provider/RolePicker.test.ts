@@ -1,6 +1,13 @@
 import { it, expect } from "vite-plus/test";
-import { routeTargets, pickerRoles } from "@t3tools/contracts";
-import { decodePick, mergePrior, validatePickerConfig } from "./RolePicker.ts";
+import { RouteBand, routeTargets, pickerRoles } from "@t3tools/contracts";
+import frozen from "../../testkit/fixtures/role-picker-627e8c27.json" with { type: "json" };
+import {
+  decodePick,
+  mergePrior,
+  preference,
+  reviewRole,
+  validatePickerConfig,
+} from "./RolePicker.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- create an actual symlink and inspect the temporary files.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -120,6 +127,51 @@ it("checks every pinned role and exact catalog entry", () => {
       ).toThrow();
   }
 });
+// Frozen from intercore 627e8c27 PickReceipt.rank with one eligible lab at a time.
+// Keep the target catalog once. Missing models held at that band. Rank is the
+// original preference index before lab exclusion, which determines fallback.
+it("matches Layer 2 R2 ranks and fallback receipts for every role, band and target", () => {
+  expect(Object.keys(frozen.roles).sort()).toEqual([...pickerRoles].sort());
+  expect(Object.values(frozen.targets)).toHaveLength(routeTargets.length);
+  expect(frozen.policy_sha256).toBe(hash);
+  for (const role of pickerRoles) {
+    const review = frozen.reviews.includes(role);
+    expect(reviewRole(role)).toBe(review);
+    for (const band of RouteBand.literals) {
+      const choices: Record<string, { rank: number; fallback: boolean }> = frozen.roles[role][band];
+      for (const target of routeTargets) {
+        const expected = choices[target.model];
+        const label = [role, band, target.model].join("/");
+        expect(preference(role, target.model, band), label).toBe(expected?.rank ?? -1);
+        expect(frozen.targets[target.model]).toEqual(target);
+        const excludeLab = target.lab === "google" ? "openai" : "google";
+        const body = {
+          ...selected,
+          role,
+          exclude_lab: review ? excludeLab : "",
+          headroom: { [target.lab]: { ...head, pace_band: band, eligible: band !== "hard_floor" } },
+          selected: { ...frozen.targets[target.model], pace_band: band },
+        };
+        const replay = (fallback: boolean) =>
+          decodePick(
+            JSON.stringify({ ...body, fallback }),
+            0,
+            { role, ...(review ? { excludeLab } : {}) },
+            hash,
+            now,
+            now,
+            [target.lab],
+          );
+        for (const fallback of [false, true]) {
+          if (expected?.fallback === fallback)
+            expect(replay(fallback).selected, label).toEqual(body.selected);
+          else expect(() => replay(fallback), label).toThrow();
+        }
+      }
+    }
+  }
+});
+
 it("latches support and floors across holds and skips invalid evidence", () => {
   const prior = {
     google: { generation: 3, prior_hard_floor: true, five_supported: true, observedAt: now - 100 },

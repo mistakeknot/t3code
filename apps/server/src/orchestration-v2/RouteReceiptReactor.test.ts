@@ -1,40 +1,13 @@
 import { it, expect } from "vite-plus/test";
-import { RunId, RunAttemptId, routeTargets, ThreadId, type RouteReceipt } from "@t3tools/contracts";
+import { RunAttemptId, ThreadId } from "@t3tools/contracts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { switchReceipt as receipt } from "../../testkit/PersistenceFixtures.ts";
 import { reconcileReceipts } from "./RouteReceiptReactor.ts";
 
+const { runId } = receipt;
+const attemptId = RunAttemptId.make("attempt");
+
 it("reconciles the bound first attempt exactly once and stops on uncertain delivery", () => {
-  const runId = RunId.make("send");
-  const attemptId = RunAttemptId.make("attempt");
-  const at = "2026-12-20T01:00:00Z";
-  const receipt: RouteReceipt = {
-    v: 1,
-    id: "receipt",
-    requestKey: "request",
-    runId,
-    at,
-    kind: "switch",
-    previous: routeTargets[0],
-    next: routeTargets[1],
-    admissionRef: "grant",
-    handoff: "none",
-    reason: "best_eligible",
-    outcome: "committed",
-    pick: {
-      schema_version: 1,
-      status: "selected",
-      reason: "best_eligible",
-      policy_sha256: "a".repeat(64),
-      policy_verified: true,
-      evaluated_at: at,
-      role: "implementation",
-      exclude_lab: "",
-      claude_only: false,
-      fallback: false,
-      pace_band: "surplus",
-      headroom: { google: { pace_band: "surplus", five_supported: true, eligible: true } },
-    },
-  };
   const { thread } = idleThreadProjection(liveThreadShell(ThreadId.make("owner")));
   const run = { id: runId, status: "running", routeAdmissionRef: "grant" } as const;
   const input = {

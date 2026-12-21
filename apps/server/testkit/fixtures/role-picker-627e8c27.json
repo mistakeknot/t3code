@@ -1,0 +1,247 @@
+{
+  "policy_sha256": "34005a9998f2460186916f36ed11fbb5ca1bad1d882d907d1bfc979937d7581b",
+  "reviews": [
+    "review",
+    "independent_review",
+    "cross-lab-review",
+    "critical_security_gates",
+    "critical_merge_gates"
+  ],
+  "roles": {
+    "architecture": {
+      "conserving": {
+        "claude-fable-5-2": { "fallback": true, "rank": 1 },
+        "gpt-6.3-astra": { "fallback": false, "rank": 0 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-fable-5-2": { "fallback": true, "rank": 1 },
+        "gpt-6.3-astra": { "fallback": false, "rank": 0 }
+      },
+      "surplus": {
+        "claude-fable-5-2": { "fallback": true, "rank": 1 },
+        "gpt-6.3-astra": { "fallback": false, "rank": 0 }
+      }
+    },
+    "complex_judgment": {
+      "conserving": {},
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "critical_merge_gates": {
+      "conserving": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "critical_security_gates": {
+      "conserving": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "cross-lab-review": {
+      "conserving": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "fable": {
+      "conserving": {},
+      "hard_floor": {},
+      "on_pace": { "claude-fable-5-2": { "fallback": false, "rank": 0 } },
+      "surplus": { "claude-fable-5-2": { "fallback": false, "rank": 0 } }
+    },
+    "implementation": {
+      "conserving": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 }
+      },
+      "surplus": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 2 }
+      }
+    },
+    "independent_review": {
+      "conserving": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "notion-direct-mcp": {
+      "conserving": { "claude-sonnet-5-5": { "fallback": false, "rank": 0 } },
+      "hard_floor": {},
+      "on_pace": { "claude-sonnet-5-5": { "fallback": false, "rank": 0 } },
+      "surplus": { "claude-sonnet-5-5": { "fallback": false, "rank": 0 } }
+    },
+    "research": {
+      "conserving": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 }
+      },
+      "surplus": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 2 }
+      }
+    },
+    "review": {
+      "conserving": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gemini-4-neon": { "fallback": true, "rank": 2 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "routine-execution": {
+      "conserving": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 }
+      },
+      "hard_floor": {},
+      "on_pace": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 }
+      },
+      "surplus": {
+        "claude-sonnet-5-5": { "fallback": true, "rank": 1 },
+        "gemini-4-neon": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 2 }
+      }
+    },
+    "security_and_high_blast_radius": {
+      "conserving": {},
+      "hard_floor": {},
+      "on_pace": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    },
+    "security_contracts": {
+      "conserving": {},
+      "hard_floor": {},
+      "on_pace": { "gpt-6.3-astra": { "fallback": true, "rank": 1 } },
+      "surplus": {
+        "claude-opus-5-5": { "fallback": false, "rank": 0 },
+        "gpt-6.3-astra": { "fallback": true, "rank": 1 }
+      }
+    }
+  },
+  "targets": {
+    "claude-fable-5-2": {
+      "driverKind": "claudeAgent",
+      "lab": "anthropic",
+      "model": "claude-fable-5-2",
+      "options": { "effort": "high" },
+      "provider": "claude"
+    },
+    "claude-opus-5-5": {
+      "driverKind": "claudeAgent",
+      "lab": "anthropic",
+      "model": "claude-opus-5-5",
+      "options": { "effort": "high" },
+      "provider": "claude"
+    },
+    "claude-sonnet-5-5": {
+      "driverKind": "claudeAgent",
+      "lab": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "options": { "effort": "high" },
+      "provider": "claude"
+    },
+    "gemini-4-neon": {
+      "driverKind": "antigravity",
+      "lab": "google",
+      "model": "gemini-4-neon",
+      "options": { "thought_level": "high" },
+      "provider": "google_neon"
+    },
+    "gpt-6.3-astra": {
+      "driverKind": "codex",
+      "lab": "openai",
+      "model": "gpt-6.3-astra",
+      "options": { "reasoningEffort": "high" },
+      "provider": "codex"
+    }
+  }
+}

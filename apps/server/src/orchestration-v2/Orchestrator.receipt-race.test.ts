@@ -1,8 +1,21 @@
 import { RouteOwner, Routing, type RouteAuthority } from "../provider/RouteAdmission.ts";
-import { AuthSessionId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  makeRun,
+  makeMessage,
+  runEvent,
+  messageUpdatedEvent,
+  switchReceipt,
+} from "../../testkit/PersistenceFixtures.ts";
+import { decideBoundary, decideTarget } from "./IdleRoutePolicy.ts";
 import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthSessionId,
+  EventId,
+  RunId,
+  OrchestrationV2Command,
+  routeTargets,
   MessageId,
   CommandId,
   ProjectId,
@@ -25,6 +38,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
+const decodeCommand = Schema.decodeSync(OrchestrationV2Command);
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 // Holds model-selection planning until both racing commands have read no receipt.
@@ -109,9 +123,13 @@ it.effect("persists a same-model pin, rejects agent opt-in and leaves a held dra
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "commits owner consent once and fences competing revisions even with an idle thread",
-  () => {
+it.effect.each([
+  { outcome: "failed", reason: "start_failed" },
+  { outcome: "delivery_uncertain", reason: "delivery_uncertain" },
+  { outcome: "committed", reason: "best_eligible" },
+] as const)(
+  "holds a $outcome switch and reconciles only terminal failures on fresh owner consent",
+  (result) => {
     const denied = Effect.fail("provider_unavailable" as const);
     let consents = 0;
     const authority: RouteAuthority = {
@@ -150,24 +168,25 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
-      const change = (id: string, expectedRevision: number, enabled: boolean) =>
+      const asOwner = Effect.provideService(RouteOwner, {
+        sessionId: AuthSessionId.make("owner"),
+        subject: "owner",
+        method: "browser-session-cookie",
+        scopes: ["providers:manage", "orchestration:operate"],
+      });
+      const change = (id: string, expectedRevision: number | undefined, enabled: boolean) =>
         orchestrator
-          .dispatch({
-            type: "thread.role-routing.set",
-            threadId,
-            commandId: CommandId.make(id),
-            expectedRevision,
-            enabled,
-            role: "implementation",
-          })
-          .pipe(
-            Effect.provideService(RouteOwner, {
-              sessionId: AuthSessionId.make("owner"),
-              subject: "owner",
-              method: "browser-session-cookie",
-              scopes: ["providers:manage", "orchestration:operate"],
+          .dispatch(
+            decodeCommand({
+              type: "thread.role-routing.set",
+              threadId,
+              commandId: CommandId.make(id),
+              ...(expectedRevision === undefined ? {} : { expectedRevision }),
+              enabled,
+              role: "implementation",
             }),
-          );
+          )
+          .pipe(asOwner);
       yield* change("consent:1", 0, true);
       const replay = yield* change("consent:1", 0, true);
       assert.equal(replay.replayed, true);
@@ -175,11 +194,94 @@ it.effect(
       const read = orchestrator.getThreadProjection(threadId);
       assert.equal((yield* read).thread.roleRouting?.enabled, true);
       assert.isTrue(Exit.isFailure(yield* Effect.exit(change("consent:stale", 0, true))));
-      yield* change("consent:2", 1, false);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(change("consent:missing", undefined, true))));
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { thread } = yield* read;
+      const run = makeRun(threadId, RunId.make("ordinary"), thread.createdAt);
+      yield* store.apply(runEvent("run", "run.created", run));
+      yield* store.apply(
+        messageUpdatedEvent(
+          "message",
+          makeMessage(threadId, run.userMessageId, thread.createdAt, {
+            role: "user",
+            runId: run.id,
+          }),
+        ),
+      );
+      const unresolved = { ...switchReceipt, ...result };
+      yield* store.apply({
+        type: "thread.metadata-updated",
+        id: EventId.make("failure"),
+        threadId,
+        occurredAt: thread.createdAt,
+        payload: { ...thread, roleRouting: { ...thread.roleRouting!, receipts: [unresolved] } },
+      });
+      const draft = {
+        type: "message.dispatch",
+        commandId: CommandId.make("held"),
+        threadId,
+        messageId: MessageId.make("draft"),
+        text: "Continue",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+        autoRouteRevision: 1,
+      } as const;
+      const failure = yield* orchestrator.dispatch(draft).pipe(asOwner, Effect.flip);
+      assert.equal(failure._tag, "OrchestratorDispatchError");
+      if (failure._tag === "OrchestratorDispatchError")
+        assert.equal(failure.cause, "provider_unavailable");
+      assert.equal(decideBoundary(yield* read, draft).kind, "hold");
+      yield* change("consent:2", 1, true);
+      assert.equal(decideBoundary(yield* read, { ...draft, autoRouteRevision: 2 }).kind, "hold");
+      yield* change("consent:3", 0, false);
       const state = (yield* read).thread.roleRouting;
       assert.equal(state?.enabled, false);
-      assert.equal(state?.revision, 2);
+      assert.equal(state?.revision, 3);
       assert.isUndefined(state?.consentRef);
+      yield* change("consent:4", 3, true);
+      const fresh = yield* read;
+      const retry = { ...draft, autoRouteRevision: 4 };
+      const boundary = decideBoundary(fresh, retry);
+      assert.equal(
+        decideBoundary({ ...fresh, runs: [{ ...run, status: "running" }] }, retry).kind,
+        "hold",
+      );
+      if (result.outcome === "committed") {
+        assert.equal(boundary.kind, "hold");
+        assert.deepEqual(fresh.thread.roleRouting?.receipts, [unresolved]);
+      } else {
+        assert.deepEqual(fresh.thread.roleRouting?.receipts, [
+          { ...unresolved, reconciledAtRevision: 4 },
+        ]);
+        if (boundary.kind !== "evaluate") throw new Error("expected a fresh boundary");
+        const decision = decideTarget({
+          ...boundary,
+          target: routeTargets[1],
+          now: Date.parse(switchReceipt.at),
+          generation: 4,
+          policy: "v1",
+          eligibility: "ineligible",
+        });
+        if (decision.kind !== "switch") throw new Error("expected a switch");
+        const again = {
+          ...decision.state,
+          receipts: [{ ...unresolved, id: "new" }, ...decision.state.receipts],
+        };
+        assert.equal(
+          decideBoundary(
+            { ...fresh, thread: { ...fresh.thread, roleRouting: again } },
+            { ...draft, autoRouteRevision: again.revision },
+          ).kind,
+          "hold",
+        );
+      }
+      yield* change("consent:5", undefined, false);
+      const disabled = (yield* read).thread.roleRouting;
+      assert.equal(disabled?.enabled, false);
+      assert.equal(disabled?.revision, 5);
+      assert.equal(consents, 3);
     }).pipe(
       Effect.provide(
         layerTest.pipe(Layer.provide(Layer.succeed(Routing, { authority, choose: () => denied }))),
