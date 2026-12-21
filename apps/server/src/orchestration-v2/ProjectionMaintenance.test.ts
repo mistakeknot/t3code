@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -34,6 +35,7 @@ import type * as Tracer from "effect/Tracer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
+import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -57,6 +59,8 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
+import { candidatePage, compressTurnItems } from "./compressTurnItems.ts";
+import { decodePayloadJson, encodeSettledPayloadJson } from "./settledPayload.ts";
 
 const database = SqlitePersistence.layerMemory;
 const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));
@@ -1202,5 +1206,222 @@ it.effect.each(["events", "receipts"] as const)(
             : yield* sql`SELECT command_id AS id FROM orchestration_command_receipts ORDER BY rowid`;
         assert.deepEqual(retained, [{ id: "pending" }, { id: "after-bound" }]);
       }).pipe(Effect.provide(maintenanceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([false, true])(
+  "stores only settled work as compressed bytes and preserves replay (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const replay = yield* ProjectionReplay.ProjectionReplay;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const id = ThreadId.make("thread:compressed");
+      yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+        VALUES (${makeThread(id, now).projectId},'Workspace','.','[]','1970-01-01','1970-01-01')`;
+      yield* sink.write({
+        events: [
+          threadCreated(makeThread(id, now), now),
+          itemEvent(id, now, itemSpecs[0], 69),
+          itemEvent(id, now, itemSpecs[1], 68),
+        ],
+      });
+      const snapshot = Effect.gen(function* () {
+        const source = yield* store.getThreadRecords(id, ["runs", "attempts", "turnItems"]);
+        return JSON.stringify([
+          yield* ContextHandoffService.readSideChatDigest(store, source, [null]),
+          yield* store.getThreadProjection(id),
+          yield* store.getTurnItemTail(id, {
+            runIds: [null],
+            types: ["command_execution"],
+            limit: 1,
+          }),
+          yield* store.getTranscriptByteFloor(id, 0),
+          yield* store.getTurnItem({
+            threadId: id,
+            itemId: TurnItemId.make("turn-item:compaction:command"),
+          }),
+          yield* store.getCheckpointContext(id),
+          yield* store.getThreadSnapshot(id),
+          yield* store.searchThread({ threadId: id, query: "command" }),
+        ]);
+      });
+      const before = yield* snapshot;
+      const size = sql<{
+        bytes: number;
+      }>`SELECT sum(octet_length(payload_json)) AS bytes FROM orchestration_v2_projection_turn_items WHERE status='completed'`;
+      const initial = (yield* size)[0]!.bytes;
+      yield* TestClock.adjust("24 hours");
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      yield* prune();
+      assert.equal((yield* size)[0]!.bytes, initial);
+      yield* TestClock.adjust("1 second");
+      yield* prune();
+      assert.isBelow((yield* size)[0]!.bytes, initial);
+      assert.deepEqual(
+        yield* sql`SELECT status,typeof(payload_blob) AS storage FROM orchestration_v2_projection_turn_items ORDER BY status`,
+        [
+          { status: "completed", storage: "blob" },
+          { status: "running", storage: "null" },
+        ],
+      );
+      assert.equal(yield* snapshot, before);
+      assert.isTrue((yield* replay.verify).valid);
+      const expected = (yield* store.getThreadProjection(id)).turnItems[0]!;
+      assert.isTrue((yield* sink.writeIfTurnItemUnchanged({ expected, events: [] })).committed);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_blob = x'01' WHERE status = 'completed'`;
+      assert.deepEqual((yield* replay.verify).unreadableThreadIds, [id]);
+      assert.equal((yield* Effect.exit(store.getThreadProjection(id)))._tag, "Failure");
+      assert.isTrue((yield* replay.rebuild).valid);
+      assert.equal(yield* snapshot, before);
+      yield* prune();
+      yield* sink.write({ events: [itemEvent(id, now, itemSpecs[0], 68)] });
+      assert.deepEqual(
+        yield* sql`SELECT 1 FROM orchestration_v2_projection_turn_items WHERE payload_blob IS NOT NULL OR payload_bytes IS NOT NULL`,
+        [],
+      );
+      assert.isTrue((yield* replay.verify).valid);
+    }).pipe(Effect.provide(compactionReplayLayer)),
+);
+
+it("round trips framed UTF-8, skips poor savings and rejects corrupt frames", async () => {
+  for (const json of [JSON.stringify("abc".repeat(1024)), JSON.stringify("😀漢字".repeat(40000))]) {
+    const frame = await encodeSettledPayloadJson(json);
+    assert.isNotString(frame);
+    if (typeof frame === "string") throw new Error("Expected compressed payload");
+    assert.equal(decodePayloadJson(new Uint8Array(frame)), json);
+    assert.throws(() => decodePayloadJson(frame.subarray(0, 8)));
+    assert.throws(() => decodePayloadJson(frame.subarray(0, frame.length - 1)));
+    const extended = Buffer.concat([frame, Buffer.from([0x01, 0x02])]);
+    extended.writeUInt32BE(NodeZlib.crc32(extended.subarray(12)), 8);
+    assert.throws(() => decodePayloadJson(extended));
+    for (const offset of [0, 3, 8, 13]) {
+      const bad = Buffer.from(frame);
+      bad[offset] = bad[offset]! ^ 1;
+      assert.throws(() => decodePayloadJson(bad));
+    }
+    for (const size of [1024, 0xffffffff]) {
+      const bad = Buffer.from(frame);
+      bad.writeUInt32BE(size, 4);
+      assert.throws(() => decodePayloadJson(bad));
+    }
+  }
+  let seed = 27;
+  const noise = JSON.stringify(
+    Array.from({ length: 1024 }, () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return String.fromCharCode(32 + (seed % 95));
+    }).join(""),
+  );
+  for (const json of ["{}", noise, JSON.stringify("x".repeat(2097152))]) {
+    assert.equal(await encodeSettledPayloadJson(json), json);
+    assert.equal(decodePayloadJson(json), json);
+  }
+});
+
+it.effect.each([
+  { offline: false, misses: 1, good: 1 },
+  { offline: true, misses: 1, good: 1 },
+  { offline: false, misses: 35, good: 2 },
+  { offline: true, misses: 35, good: 2 },
+])(
+  "compresses younger items after $misses unmatched updates (offline=$offline)",
+  ({ offline, misses, good }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const old = DateTime.formatIso(DateTime.subtract(now, { hours: 26 }));
+      const younger = DateTime.formatIso(DateTime.subtract(now, { hours: 25 }));
+      const json = JSON.stringify({ output: "x".repeat(2048) });
+      // SQLite accepts this as JSON, but decoding invalid UTF-8 changes the bytes used by the update.
+      const invalid = Buffer.from(json);
+      invalid.writeUInt16BE(0xc328, 32);
+      yield* sql`
+        WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ${misses + good})
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json)
+        SELECT 'item:'||i,'thread',i,'dynamic_tool','completed',
+          CASE WHEN i <= ${misses} THEN ${old} ELSE ${younger} END,
+          CASE WHEN i <= ${misses} THEN CAST(${invalid} AS TEXT) ELSE ${json} END
+        FROM seq`;
+      let pages = 0;
+      const betweenPages = Effect.sync(() => {
+        pages++;
+        assert.isAtMost(pages, 2);
+      });
+      assert.equal(yield* compressTurnItems(sql, now, betweenPages, offline), good);
+      assert.equal(pages, misses === 1 ? 1 : 2);
+      assert.deepEqual(
+        yield* sql`SELECT count(*) AS untouched FROM orchestration_v2_projection_turn_items
+          WHERE payload_blob IS NULL AND payload_bytes IS NULL AND json_valid(payload_json)
+            AND CAST(payload_json AS BLOB) = ${invalid}`,
+        [{ untouched: misses }],
+      );
+      assert.deepEqual(
+        yield* sql`SELECT count(*) AS compressed FROM orchestration_v2_projection_turn_items
+          WHERE updated_at = ${younger} AND payload_blob IS NOT NULL`,
+        [{ compressed: good }],
+      );
+    }).pipe(Effect.provide(database)),
+);
+
+it.effect(
+  "seeks a shrinking queue, yields between batches and reclaims overflow pages on worker connections",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "settled-work-" });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const old = DateTime.formatIso(DateTime.subtract(now, { hours: 25 }));
+        const json = JSON.stringify({ output: "測試".repeat(2100) });
+        yield* sql`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<70)
+        INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json)
+        SELECT 'item:'||i,'thread',i,'dynamic_tool',CASE i%5 WHEN 0 THEN 'completed' WHEN 1 THEN 'failed'
+          WHEN 2 THEN 'cancelled' WHEN 3 THEN 'interrupted' ELSE 'rolled_back' END,${old},${json} FROM seq`;
+        const page = candidatePage(sql, DateTime.formatIso(now));
+        const resumed = candidatePage(sql, DateTime.formatIso(now), { updatedAt: old, rowid: 32 });
+        for (const [query, bounds] of [
+          [page, "updated_at<?"],
+          [resumed, "updated_at>? AND updated_at<?"],
+        ] as const) {
+          const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${query}`;
+          assert.deepEqual(
+            plan.map((step) => step.detail),
+            [
+              `SEARCH orchestration_v2_projection_turn_items USING INDEX orchestration_v2_settled_work_idx (${bounds})`,
+            ],
+          );
+        }
+        let pages = 0;
+        const pass = () =>
+          compressTurnItems(
+            sql,
+            now,
+            Effect.sync(() => {
+              pages++;
+            }),
+            false,
+          );
+        assert.equal(yield* pass(), 70);
+        assert.isAbove(pages, 2);
+        assert.lengthOf(yield* page, 0);
+        assert.equal(yield* pass(), 0);
+        const rows = yield* sql<{
+          payload_blob: Uint8Array;
+        }>`SELECT payload_blob FROM orchestration_v2_projection_turn_items`.pipe(
+          NodeSqliteClient.readOnly,
+        );
+        for (const row of rows) assert.equal(decodePayloadJson(row.payload_blob), json);
+        const count = sql<{ page_count: number }>`PRAGMA page_count`;
+        const before = (yield* count)[0]!.page_count;
+        yield* sql`PRAGMA incremental_vacuum(32)`;
+        assert.isBelow((yield* count)[0]!.page_count, before);
+      }).pipe(Effect.provide(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

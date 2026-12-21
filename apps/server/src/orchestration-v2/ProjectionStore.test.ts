@@ -486,7 +486,7 @@ it.effect("rejects side chat digest rows of excluded runs without reading the ta
           .filter((op) => op.opcode === "Column" && cursors.has(op.p1))
           .map((op) => columns.find((column) => column.cid === op.p2)?.name),
       );
-      assert.deepEqual([...tableReads], ["payload_json"]);
+      assert.deepEqual([...tableReads], ["payload_blob", "payload_json"]);
     }
   }).pipe(Effect.provide(layerTest)),
 );
@@ -5815,7 +5815,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         Effect.provideService(Statement.CurrentTransformer, (statement) => {
           const [query, params] = statement.compile();
           if (
-            query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json") &&
+            query.includes(
+              "SELECT item.thread_id, item.turn_item_id, COALESCE(item.payload_blob, item.payload_json)",
+            ) &&
             typeof params[0] === "string"
           ) {
             bytePageMaterializedRows += (JSON.parse(params[0]) as ReadonlyArray<unknown>).length;

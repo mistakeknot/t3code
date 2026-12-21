@@ -26,6 +26,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
+import { readPayloadJson } from "./settledPayload.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,
@@ -40,7 +41,7 @@ interface FindRow {
   readonly sourceItemId: TurnItemId;
 }
 interface FindPayload extends FindRow {
-  readonly payload: string;
+  readonly payload: string | Uint8Array;
   readonly entryId: string;
   readonly runId: OrchestrationV2TurnItem["runId"];
   readonly type: OrchestrationV2TurnItem["type"];
@@ -325,13 +326,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     const payloads = yield* sql<{
       thread_id: string;
       turn_item_id: string;
-      payload_json: string;
+      payload_json: string | Uint8Array;
       entry_id: string;
       run_id: OrchestrationV2TurnItem["runId"];
       item_type: OrchestrationV2TurnItem["type"];
       empty_text: number | null;
     }>`
-      SELECT item.thread_id, item.turn_item_id, item.payload_json,
+      SELECT item.thread_id, item.turn_item_id, COALESCE(item.payload_blob, item.payload_json) AS payload_json,
         COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
         json_extract(item.payload_json, '$.runId') AS run_id,
         json_extract(item.payload_json, '$.type') AS item_type,
@@ -527,7 +528,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const payloads = data.payloads ?? [];
         const toolPayloads = data.toolPayloads ?? [];
         const decode = (row: FindPayload) =>
-          decodeItem(row.payload).pipe(
+          readPayloadJson(row.payload).pipe(
+            Effect.flatMap(decodeItem),
             Effect.map((item) => ({ ...row, item })),
             Effect.mapError(
               (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),

@@ -43,6 +43,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readPayloadJson } from "./settledPayload.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
@@ -996,7 +997,10 @@ const layerBase: Layer.Layer<
 
     // Appends the events only if the stored payload still matches, in one transaction.
     const writeIfStoredPayloadMatches = <E>(
-      readStoredPayload: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, E>,
+      readStoredPayload: Effect.Effect<
+        ReadonlyArray<{ readonly payload_json: string | Uint8Array }>,
+        E
+      >,
       expectedJson: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) =>
@@ -1004,7 +1008,7 @@ const layerBase: Layer.Layer<
         projectedThreadIds(events),
         Effect.gen(function* () {
           const rows = yield* readStoredPayload;
-          if (rows[0]?.payload_json !== expectedJson) {
+          if (!rows[0] || (yield* readPayloadJson(rows[0].payload_json)) !== expectedJson) {
             return {
               committed: false as const,
               storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -1051,8 +1055,8 @@ const layerBase: Layer.Layer<
       });
       const expectedJson = yield* ProjectionStore.encodeTurnItemPayload(input.expected);
       return yield* writeIfStoredPayloadMatches(
-        sql<{ readonly payload_json: string }>`
-          SELECT payload_json
+        sql<{ readonly payload_json: string | Uint8Array }>`
+          SELECT COALESCE(payload_blob, payload_json) AS payload_json
           FROM orchestration_v2_projection_turn_items
           WHERE turn_item_id = ${input.expected.id}
           LIMIT 1
