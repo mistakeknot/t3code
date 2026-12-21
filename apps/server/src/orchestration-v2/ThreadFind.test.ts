@@ -23,12 +23,15 @@ import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Statement from "effect/sql/Statement";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as EventStore from "./EventStore.ts";
+import { makeDynamicToolItem } from "../../testkit/PersistenceFixtures.ts";
+import { compressTurnItems } from "./compressTurnItems.ts";
 import {
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
@@ -219,6 +222,32 @@ const tracePayloadLoads = () => {
 };
 
 describe("V2 thread find", () => {
+  it.effect("reads compressed tools when an empty reply needs its fallback", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const sql = yield* SqlClient.SqlClient;
+      const tool = makeDynamicToolItem(threadId, TurnItemId.make("tool"), at(1), {
+        runId,
+        ordinal: 2,
+        output: { text: "x".repeat(8192) },
+      });
+      yield* putItems([item("prompt", 1, "needle", "user_message"), tool, item("reply", 3, "")]);
+      const expected = yield* projection.searchThread({ threadId, query: "needle" });
+      assert.equal(expected.totalMatches, 1);
+      assert.equal(
+        yield* compressTurnItems(sql, DateTime.add(at(1), { hours: 25 }), Effect.void, true),
+        1,
+      );
+      // Reopen the store to discard the previous search's rendered document cache.
+      const fresh = ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest));
+      const actual = yield* Effect.gen(function* () {
+        const reader = yield* ProjectionStore.ProjectionStoreV2;
+        return yield* reader.searchThread({ threadId, query: "needle" });
+      }).pipe(Effect.provide(fresh));
+      assert.deepEqual(actual, expected);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("returns bounded navigation counts around the selection, including wraparound", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -839,7 +868,11 @@ describe("V2 history materialization", () => {
       const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0").pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) => {
           const [query, params] = statement.compile();
-          if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+          if (
+            query.includes(
+              "SELECT item.thread_id, item.turn_item_id, COALESCE(item.payload_blob, item.payload_json)",
+            )
+          ) {
             fullPayloadReads.push((JSON.parse(String(params[0])) as unknown[]).length);
           }
           return Effect.succeed(statement);
@@ -883,7 +916,11 @@ describe("V2 history materialization", () => {
           .pipe(
             Effect.provideService(Statement.CurrentTransformer, (statement) => {
               const [query, params] = statement.compile();
-              if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+              if (
+                query.includes(
+                  "SELECT item.thread_id, item.turn_item_id, COALESCE(item.payload_blob, item.payload_json)",
+                )
+              ) {
                 for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
                   payloadIds.add(source.id);
               }

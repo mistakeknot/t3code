@@ -39,7 +39,7 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
-  it.effect.each([164, 168])(
+  it.effect.each([164, 168, 169])(
     "shares the stream index and excludes null commands after upgrading from %i",
     (toMigrationInclusive) =>
       Effect.gen(function* () {
