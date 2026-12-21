@@ -123,8 +123,21 @@ layer("161_TimelineHistoryReadIndexes", (it) => {
           [2_000_002, ""],
         ]);
 
-        // Status-only update does not corrupt counts; ordinal/thread moves keep buckets exact.
+        // Rewriting a payload or naming unchanged keys must not touch either bucket.
+        const changes = sql<{ n: number }>`SELECT total_changes() AS n`.pipe(
+          Effect.map((rows) => rows[0]!.n),
+        );
+        const before = yield* changes;
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = '{"output":"progress"}' WHERE turn_item_id = 't1-0'`;
         yield* upsertItem("t1-0", "thread-1", -67_108_865, "running");
+        assert.equal((yield* changes) - before, 2);
+        yield* assertExact("thread-1", probes);
+        yield* upsertItem("new", "thread-1", 1024);
+        yield* assertExact("thread-1", probes);
+        yield* upsertItem("new", "thread-2", 1024);
+        yield* assertExact("thread-2", [[1025, ""]]);
+        yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'new'`;
         yield* upsertItem("t1-5", "thread-1", 3_462_000_028);
         yield* upsertItem("t1-6", "thread-2", 67_108_864);
         yield* assertExact("thread-1", probes);

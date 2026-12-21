@@ -145,9 +145,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       const referenced = yield* readPromptReferences(throughSequence, head, betweenPages);
       // Stream heads at or below the boundary are kept, so the anchors they borrow must stay too.
-      // Walks streams in descending key order, one index seek per stream landing on its head, so
-      // each page stays bounded however long or many the streams are. A later page's seed row is
-      // only the cursor: its NULL sequence joins no event.
+      // Project and thread appends allocate the next stream_version across all event versions.
+      // Seek the last append in that order here and below, even when pruning has left gaps.
+      // A later page's seed row is only the cursor: its NULL sequence joins no event.
       let below: { readonly kind: string; readonly stream: string } | undefined;
       while (true) {
         const start = below
@@ -155,7 +155,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           : sql`
               SELECT aggregate_kind, stream_id, sequence, 1 FROM (
                 SELECT aggregate_kind, stream_id, sequence FROM orchestration_events
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             `;
@@ -173,13 +173,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind = heads.aggregate_kind AND stream_id < heads.stream_id
-                ORDER BY stream_id DESC, sequence DESC
+                ORDER BY stream_id DESC, stream_version DESC
                 LIMIT 1
               ),
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind < heads.aggregate_kind
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             )
@@ -222,9 +222,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
               WHEN event.sequence = (
-                SELECT MAX(newer.sequence) FROM orchestration_events AS newer
+                SELECT newer.sequence FROM orchestration_events AS newer
                 WHERE newer.aggregate_kind = event.aggregate_kind
                   AND newer.stream_id = event.stream_id
+                ORDER BY newer.stream_version DESC LIMIT 1
               ) THEN 0
               ELSE 1
             END AS prunable

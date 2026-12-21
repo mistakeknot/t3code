@@ -39,6 +39,79 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each([164, 168])(
+    "shares the stream index and excludes null commands after upgrading from %i",
+    (toMigrationInclusive) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive });
+        yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          actor_kind, payload_json, metadata_json, application_event_version, command_id
+        ) VALUES
+          ('a','thread','s',1,'legacy','t','user','{}','{}',1,NULL),
+          ('b','thread','s',2,'thread.created','t','user','{}','{}',2,'cmd'),
+          ('c','project','s',1,'project.created','t','user','{}','{}',1,NULL),
+          ('d','thread','s',5,'node.updated','t','provider','{}','{}',2,NULL),
+          ('e','thread','s',6,'legacy','t','user','{}','{}',1,NULL)
+      `;
+        const events = sql`SELECT * FROM orchestration_events ORDER BY sequence`;
+        const before = yield* events;
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* events, before);
+        assert.deepStrictEqual(
+          yield* sql`
+        SELECT name FROM sqlite_schema WHERE name = 'idx_orch_events_stream_sequence'
+      `,
+          [],
+        );
+        assert.deepStrictEqual(
+          yield* sql`
+        SELECT partial FROM pragma_index_list('orchestration_events')
+        WHERE name = 'idx_orch_events_command_id'
+      `,
+          [{ partial: 1 }],
+        );
+        assert.deepStrictEqual(
+          yield* sql`
+        SELECT event_id FROM orchestration_events INDEXED BY idx_orch_events_command_id
+        WHERE command_id = ${"cmd"} ORDER BY sequence
+      `,
+          [{ event_id: "b" }],
+        );
+        const stream = sql`FROM orchestration_events WHERE aggregate_kind = 'thread' AND stream_id = 's'`;
+        const agent = sql`${stream} AND application_event_version = 2`;
+        const latest = sql`SELECT MAX(sequence) AS head ${agent}`;
+        const exists = sql`SELECT EXISTS(SELECT 1 ${agent} AND event_type NOT IN ('thread.created', 'thread.deleted')) AS found`;
+        const page = sql`SELECT sequence ${agent} AND sequence > 0 AND sequence <= 5 ORDER BY sequence`;
+        assert.deepStrictEqual(yield* latest, [{ head: 4 }]);
+        assert.deepStrictEqual(yield* exists, [{ found: 1 }]);
+        assert.deepStrictEqual(yield* page, [{ sequence: 2 }, { sequence: 4 }]);
+        const head = sql`SELECT sequence ${stream} ORDER BY stream_version DESC LIMIT 1`;
+        const next = sql`SELECT MAX(stream_version) + 1 AS version ${stream}`;
+        assert.deepStrictEqual(yield* head, [{ sequence: 5 }]);
+        assert.deepStrictEqual(yield* next, [{ version: 7 }]);
+
+        const versionSeek =
+          "idx_orchestration_events_agent_stream_sequence (aggregate_kind=? AND stream_id=? AND application_event_version=?";
+        const allVersions = "idx_orch_events_stream_version (aggregate_kind=? AND stream_id=?)";
+        for (const [query, seek] of [
+          [latest, versionSeek],
+          [exists, versionSeek],
+          [page, versionSeek + " AND sequence>? AND sequence<?"],
+          [head, allVersions],
+          [next, allVersions],
+        ] as const) {
+          const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${query}`;
+          const details = plan.map((row) => row.detail).join("\n");
+          assert.include(details, seek);
+          assert.notInclude(details, "TEMP B-TREE");
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -661,6 +661,38 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
 
 const { layerAll: compactionReplayLayer } = makePersistenceLayers();
 
+it.effect.each([false, true])(
+  "replays the same command when its terminal snapshot is the stream head (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const replay = yield* ProjectionReplay.ProjectionReplay;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const id = ThreadId.make("thread:terminal-replay");
+      yield* sink.write({ events: [threadCreated(makeThread(id, now), now)] });
+      for (const revision of [0, 1, 69]) {
+        yield* sink.write({ events: [itemEvent(id, now, itemSpecs[0], revision)] });
+      }
+      const expected = yield* projections.getThreadProjection(id);
+      assert.isTrue((yield* replay.rebuild).valid);
+      assert.deepEqual(yield* projections.getThreadProjection(id), expected);
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      yield* prune();
+      yield* TestClock.adjust("1 day");
+      assert.equal((yield* prune()).deletedEventCount, 2);
+      assert.deepEqual(yield* remainingEventIds(id), [
+        "event:turn-item-compaction:thread",
+        "event:turn-item-compaction:command:69",
+      ]);
+      // This fixture retains a complete final snapshot of each entity. Arbitrary
+      // pruned streams instead require the durable projection for resync.
+      assert.isTrue((yield* replay.rebuild).valid);
+      assert.deepEqual(yield* projections.getThreadProjection(id), expected);
+    }).pipe(Effect.provide(compactionReplayLayer)),
+);
+
 it.layer(compactionReplayLayer)("ProjectionMaintenanceV2 and ProjectionReplay", (it) => {
   it.effect("prunes covered history, imported v1 events, and legacy receipts", () =>
     Effect.gen(function* () {
